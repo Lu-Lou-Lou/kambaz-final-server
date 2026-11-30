@@ -53,6 +53,30 @@ Seed ownership preserves the existing course IDs and enrollments.
 - `POST /courses/:courseId/modules` and `POST /courses/:courseId/assignments` require a faculty owner or admin.
 - `PUT` and `DELETE` on `/modules/:moduleId` and `/assignments/:assignmentId` check management permission using the stored resource's course. For duplicate assignment IDs, pass `?courseId=…` to select the record. A missing selector for an ambiguous ID returns 409. The selected record's stored course is still checked.
 
+## Quiz attempts and faculty preview
+
+The D workflow currently uses the `QZ101` integration fixture in course `1234`. Quiz, question, answer-key, and attempt storage are isolated behind the quiz modules so B can replace quiz storage and C can replace `gradeAnswers` without changing attempt routes. Like the rest of this phase's database, attempts reset when the server restarts.
+
+| Method and path | Request | Response and access |
+| --- | --- | --- |
+| `GET /courses/:courseId/quizzes/:quizId/take` | No body | Student-safe quiz, questions, eligibility, and the signed-in student's active attempt. Requires student enrollment and never exposes the answer key. |
+| `POST /courses/:courseId/quizzes/:quizId/attempts` | `{ accessCode? }` | Starts an attempt or returns the student's existing active attempt. Checks publication, availability, access code, and remaining attempts. |
+| `PUT /quiz-attempts/:attemptId/answers` | `{ answers }` | Saves answers while the owned attempt is in progress and within its time limit. |
+| `POST /quiz-attempts/:attemptId/submit` | `{ answers }` | Atomically locks the attempt, grades on the server, and returns per-question and total results. Repeated submission returns 409. |
+| `GET /quizzes/:quizId/attempts/latest` | No body | Latest submitted or expired result for the signed-in student, or `null`. |
+| `POST /quizzes/:quizId/preview` | `{ answers }` | Faculty owner or admin preview result. It is graded but never saved and does not consume a student attempt. |
+
+Answers use exactly one value field based on the question type:
+
+```ts
+type AttemptAnswer =
+  | { questionId: string; selectedChoiceId: string }
+  | { questionId: string; booleanAnswer: boolean }
+  | { questionId: string; textAnswer: string };
+```
+
+Attempt states are `IN_PROGRESS`, `SUBMITTED`, and `EXPIRED`. `SUBMITTED` and `EXPIRED` both consume an attempt. A student can only read and mutate their own records. Submitted answers are immutable. Correct answers appear in results only when the quiz enables `showCorrectAnswers`.
+
 ## Shared authorization helpers
 
 Import these functions from `Kambaz/http.ts`. `Database` is the shared database shape and `Course` is its course record type. Stop the handler immediately when a guard fails because it has already sent the error response.
