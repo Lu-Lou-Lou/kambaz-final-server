@@ -9,6 +9,7 @@ import CourseRoutes from "./Kambaz/Courses/routes";
 import ModuleRoutes from "./Kambaz/Modules/routes";
 import AssignmentRoutes from "./Kambaz/Assignments/routes";
 import EnrollmentRoutes from "./Kambaz/Enrollments/routes";
+import QuestionRoutes from "./Kambaz/Questions/routes";
 
 const app = express();
 const production = (process.env.SERVER_ENV ?? process.env.NODE_ENV) === "production";
@@ -51,6 +52,7 @@ CourseRoutes(app, db);
 ModuleRoutes(app, db);
 AssignmentRoutes(app, db);
 EnrollmentRoutes(app, db);
+QuestionRoutes(app, db);
 
 const port = process.env.PORT || 4000;
 app.listen(port, () => console.log(`Server listening on port ${port}`));
