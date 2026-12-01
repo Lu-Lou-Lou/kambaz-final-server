@@ -53,9 +53,36 @@ Seed ownership preserves the existing course IDs and enrollments.
 - `POST /courses/:courseId/modules` and `POST /courses/:courseId/assignments` require a faculty owner or admin.
 - `PUT` and `DELETE` on `/modules/:moduleId` and `/assignments/:assignmentId` check management permission using the stored resource's course. For duplicate assignment IDs, pass `?courseId=…` to select the record. A missing selector for an ambiguous ID returns 409. The selected record's stored course is still checked.
 
+## Faculty question editing
+
+All question editor routes require the owning faculty member or an admin. The
+server finds the quiz and uses its course ID when checking ownership.
+
+| Method and path | Request | Result |
+| --- | --- | --- |
+| `GET /quizzes/:quizId/questions` | No body | Questions with answer settings for the editor. |
+| `POST /quizzes/:quizId/questions` | Question draft | Created question (201). |
+| `PUT /quizzes/:quizId/questions/:questionId` | Full question draft | Updated question with the same ID. |
+| `DELETE /quizzes/:quizId/questions/:questionId` | No body | No content (204). |
+
+Drafts include `title`, `prompt` (HTML), and `points`. Multiple choice uses
+`type: "multiple-choice"`, `options: [{id, text}]`, and `correctOptionId`.
+True/false uses `type: "true-false"` and a boolean `correctAnswer`. Fill in
+the blank uses `type: "fill-in-the-blank"`, `acceptedAnswers`, and `ignoreCase`.
+The editor returns `_id` and `quizId` along with the draft fields.
+
+The question DAO stores student-facing questions and grading keys in the shared
+quiz store. For quiz listings, its `getQuestionSummary(quizId)` returns
+`{ questionCount, totalPoints }`.
+
 ## Quiz attempts and faculty preview
 
-The D workflow currently uses the `QZ101` integration fixture in course `1234`. Quiz, question, answer-key, and attempt storage are isolated behind the quiz modules so B can replace quiz storage and C can replace `gradeAnswers` without changing attempt routes. Like the rest of this phase's database, attempts reset when the server restarts.
+The workflow currently uses the `QZ101` integration fixture in course `1234`.
+The take response uses `MULTIPLE_CHOICE`, `TRUE_FALSE`, and `FILL_IN_BLANK`.
+Multiple-choice options are returned as `choices: [{_id, text}]`.
+Attempts use the questions and answer keys present when the attempt began.
+New attempts and faculty preview use the current question set.
+Teacher edits and attempts reset when the server restarts.
 
 | Method and path | Request | Response and access |
 | --- | --- | --- |
@@ -76,6 +103,11 @@ type AttemptAnswer =
 ```
 
 Attempt states are `IN_PROGRESS`, `SUBMITTED`, and `EXPIRED`. `SUBMITTED` and `EXPIRED` both consume an attempt. A student can only read and mutate their own records. Submitted answers are immutable. Correct answers appear in results only when the quiz enables `showCorrectAnswers`.
+
+Fill-in grading trims surrounding whitespace and accepts any configured answer.
+Letter case is ignored when the teacher enables `ignoreCase`. When correct
+answers are enabled, the fill-in result uses the existing `{ questionId, textAnswer }`
+shape and displays the first configured answer.
 
 ## Shared authorization helpers
 

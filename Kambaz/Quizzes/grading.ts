@@ -1,12 +1,16 @@
 import type {
   AttemptAnswer,
+  QuizAnswerKey,
   QuizQuestion,
   QuizQuestionResult,
 } from "./types";
 
-const normalizeText = (value: string) => value.trim().toLocaleLowerCase();
+const normalizeText = (value: string, ignoreCase: boolean) => {
+  const trimmed = value.trim();
+  return ignoreCase ? trimmed.toLocaleLowerCase() : trimmed;
+};
 
-const answersMatch = (answer: AttemptAnswer, expected: AttemptAnswer) => {
+const answersMatch = (answer: AttemptAnswer, expected: QuizAnswerKey) => {
   if ("selectedChoiceId" in expected) {
     return (
       "selectedChoiceId" in answer &&
@@ -19,11 +23,18 @@ const answersMatch = (answer: AttemptAnswer, expected: AttemptAnswer) => {
       answer.booleanAnswer === expected.booleanAnswer
     );
   }
-  return (
-    "textAnswer" in answer &&
-    normalizeText(answer.textAnswer) === normalizeText(expected.textAnswer)
+  if (!("textAnswer" in answer)) return false;
+  const submitted = normalizeText(answer.textAnswer, expected.ignoreCase);
+  return submitted !== "" && expected.acceptedAnswers.some(
+    (accepted) => normalizeText(accepted, expected.ignoreCase) === submitted,
   );
 };
+
+function reportedAnswer(expected: QuizAnswerKey | undefined): AttemptAnswer | undefined {
+  if (!expected || !("acceptedAnswers" in expected)) return expected;
+  const textAnswer = expected.acceptedAnswers[0];
+  return textAnswer === undefined ? undefined : { questionId: expected.questionId, textAnswer };
+}
 
 export function gradeAnswers({
   questions,
@@ -33,7 +44,7 @@ export function gradeAnswers({
 }: {
   questions: QuizQuestion[];
   answers: AttemptAnswer[];
-  answerKey: AttemptAnswer[];
+  answerKey: QuizAnswerKey[];
   showCorrectAnswers: boolean;
 }): QuizQuestionResult[] {
   return questions.map((question) => {
@@ -49,7 +60,7 @@ export function gradeAnswers({
       awardedPoints: correct ? question.points : 0,
       possiblePoints: question.points,
       answer: answer ?? null,
-      correctAnswer: showCorrectAnswers ? expected : undefined,
+      correctAnswer: showCorrectAnswers ? reportedAnswer(expected) : undefined,
     };
   });
 }

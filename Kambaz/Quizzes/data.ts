@@ -1,4 +1,4 @@
-import type { AttemptAnswer, Quiz, QuizAttempt, QuizQuestion } from "./types";
+import type { Quiz, QuizAnswerKey, QuizAttempt, QuizQuestion } from "./types";
 
 export const quizzes: Quiz[] = [
   {
@@ -54,10 +54,10 @@ export const quizQuestions: QuizQuestion[] = [
   },
 ];
 
-export const quizAnswerKeys: AttemptAnswer[] = [
+export const quizAnswerKeys: QuizAnswerKey[] = [
   { questionId: "QZ101-Q1", selectedChoiceId: "QZ101-Q1-C2" },
   { questionId: "QZ101-Q2", booleanAnswer: true },
-  { questionId: "QZ101-Q3", textAnswer: "system" },
+  { questionId: "QZ101-Q3", acceptedAnswers: ["system"], ignoreCase: true },
 ];
 
 export const quizAttempts: QuizAttempt[] = [];

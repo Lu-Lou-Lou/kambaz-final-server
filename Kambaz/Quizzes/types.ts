@@ -64,6 +64,10 @@ export type AttemptAnswer =
       textAnswer: string;
     };
 
+export type QuizAnswerKey =
+  | Exclude<AttemptAnswer, { textAnswer: string }>
+  | { questionId: string; acceptedAnswers: string[]; ignoreCase: boolean };
+
 export type QuizAttemptStatus = "IN_PROGRESS" | "SUBMITTED" | "EXPIRED";
 
 export type QuizQuestionResult = {

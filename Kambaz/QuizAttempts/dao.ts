@@ -1,8 +1,12 @@
 import { v4 as uuid } from "uuid";
 import type { Database } from "../http";
-import type { AttemptAnswer, QuizAttempt } from "../Quizzes/types";
+import type { AttemptAnswer, QuizAnswerKey, QuizAttempt, QuizQuestion } from "../Quizzes/types";
+
+type AttemptQuestions = { questions: QuizQuestion[]; answerKey: QuizAnswerKey[] };
 
 export default function QuizAttemptsDao(db: Database) {
+  const attemptQuestions = new Map<string, AttemptQuestions>();
+
   const findQuiz = (quizId: string) =>
     db.quizzes.find((quiz) => quiz._id === quizId);
   const findQuestions = (quizId: string) =>
@@ -14,6 +18,13 @@ export default function QuizAttemptsDao(db: Database) {
     return db.quizAnswerKeys.filter((answer) =>
       questionIds.has(answer.questionId),
     );
+  };
+  const getAttemptQuestions = (attempt: QuizAttempt) => attemptQuestions.get(attempt._id) ?? {
+    questions: findQuestions(attempt.quizId),
+    answerKey: findAnswerKey(attempt.quizId),
+  };
+  const releaseAttemptQuestions = (attempt: QuizAttempt) => {
+    attemptQuestions.delete(attempt._id);
   };
   const findAttempt = (attemptId: string) =>
     db.quizAttempts.find((attempt) => attempt._id === attemptId);
@@ -34,7 +45,7 @@ export default function QuizAttemptsDao(db: Database) {
     attemptNumber: number;
     possiblePoints: number;
     startedAt: string;
-  }) => {
+  }, questionSnapshot: AttemptQuestions) => {
     const attempt: QuizAttempt = {
       _id: uuid(),
       quizId,
@@ -48,6 +59,7 @@ export default function QuizAttemptsDao(db: Database) {
       possiblePoints,
       questionResults: [],
     };
+    attemptQuestions.set(attempt._id, structuredClone(questionSnapshot));
     db.quizAttempts.push(attempt);
     return attempt;
   };
@@ -60,6 +72,8 @@ export default function QuizAttemptsDao(db: Database) {
     findQuiz,
     findQuestions,
     findAnswerKey,
+    getAttemptQuestions,
+    releaseAttemptQuestions,
     findAttempt,
     findStudentAttempts,
     createAttempt,

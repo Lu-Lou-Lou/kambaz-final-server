@@ -193,13 +193,15 @@ export default function QuizAttemptRoutes(app: Express, db: Database) {
     const quiz = findQuizInCourse(req.params.courseId, req.params.quizId, res);
     if (!quiz) return;
     const attempts = dao.findStudentAttempts(quiz._id, user._id);
-    const questions = dao.findQuestions(quiz._id);
+    const activeAttempt = attempts.find((attempt) => attempt.status === "IN_PROGRESS") ?? null;
+    const questions = activeAttempt
+      ? dao.getAttemptQuestions(activeAttempt).questions
+      : dao.findQuestions(quiz._id);
     res.json({
       quiz: publicQuiz(quiz),
       questions: shuffledQuestions(questions, quiz.shuffleAnswers),
       eligibility: eligibility(quiz, attempts, Date.now()),
-      activeAttempt:
-        attempts.find((attempt) => attempt.status === "IN_PROGRESS") ?? null,
+      activeAttempt,
     });
   });
 
@@ -242,7 +244,7 @@ export default function QuizAttemptRoutes(app: Express, db: Database) {
         attemptNumber: currentEligibility.attemptsUsed + 1,
         possiblePoints: possiblePoints(questions),
         startedAt: new Date().toISOString(),
-      }),
+      }, { questions, answerKey: dao.findAnswerKey(quiz._id) }),
     );
   });
 
@@ -259,7 +261,7 @@ export default function QuizAttemptRoutes(app: Express, db: Database) {
     }
     const answers = readAnswers(
       req.body,
-      dao.findQuestions(context.quiz._id),
+      dao.getAttemptQuestions(context.attempt).questions,
     );
     if (!answers) {
       res.status(400).json({ message: "Provide valid quiz answers." });
@@ -275,7 +277,7 @@ export default function QuizAttemptRoutes(app: Express, db: Database) {
       res.status(409).json({ message: "This attempt has already been submitted." });
       return;
     }
-    const questions = dao.findQuestions(context.quiz._id);
+    const { questions, answerKey } = dao.getAttemptQuestions(context.attempt);
     const answers = readAnswers(req.body, questions);
     if (!answers) {
       res.status(400).json({ message: "Provide valid quiz answers." });
@@ -285,7 +287,7 @@ export default function QuizAttemptRoutes(app: Express, db: Database) {
     const results = gradeAnswers({
       questions,
       answers,
-      answerKey: dao.findAnswerKey(context.quiz._id),
+      answerKey,
       showCorrectAnswers: context.quiz.showCorrectAnswers,
     });
     Object.assign(context.attempt, {
@@ -297,6 +299,7 @@ export default function QuizAttemptRoutes(app: Express, db: Database) {
       score: results.reduce((sum, result) => sum + result.awardedPoints, 0),
       questionResults: results,
     } satisfies Partial<QuizAttempt>);
+    dao.releaseAttemptQuestions(context.attempt);
     res.json(context.attempt);
   });
 
