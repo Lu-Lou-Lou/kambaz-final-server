@@ -187,11 +187,30 @@ export default function QuizAttemptRoutes(app: Express, db: Database) {
   };
 
   app.get("/api/courses/:courseId/quizzes/:quizId/take", (req, res) => {
-    const user = student(req, res);
+    const user = requireUser(req, res);
     if (!user) return;
     if (!requireCourseAccess(req, res, db, req.params.courseId)) return;
     const quiz = findQuizInCourse(req.params.courseId, req.params.quizId, res);
     if (!quiz) return;
+
+    if (user.role !== "STUDENT") {
+      res.json({
+        quiz: publicQuiz(quiz),
+        questions: shuffledQuestions(
+          dao.findQuestions(quiz._id),
+          quiz.shuffleAnswers,
+        ),
+        eligibility: {
+          canStart: true,
+          reason: null,
+          attemptsUsed: 0,
+          attemptsRemaining: 0,
+        } satisfies QuizEligibility,
+        activeAttempt: null,
+      });
+      return;
+    }
+
     const attempts = dao.findStudentAttempts(quiz._id, user._id);
     const activeAttempt = attempts.find((attempt) => attempt.status === "IN_PROGRESS") ?? null;
     const questions = activeAttempt
