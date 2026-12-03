@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import session from "express-session";
 import "dotenv/config";
+import mongoose from "mongoose";
 import { randomBytes } from "node:crypto";
 import db from "./Kambaz/Database";
 import UserRoutes from "./Kambaz/Users/routes";
@@ -11,6 +12,9 @@ import AssignmentRoutes from "./Kambaz/Assignments/routes";
 import EnrollmentRoutes from "./Kambaz/Enrollments/routes";
 import QuizAttemptRoutes from "./Kambaz/QuizAttempts/routes";
 import QuestionRoutes from "./Kambaz/Questions/routes";
+import QuizRoutes from "./Kambaz/Quizzes/routes";
+import QuizzesDao from "./Kambaz/Quizzes/dao";
+import QuizAttemptsDao from "./Kambaz/QuizAttempts/dao";
 
 const app = express();
 const production = (process.env.SERVER_ENV ?? process.env.NODE_ENV) === "production";
@@ -53,8 +57,20 @@ CourseRoutes(app, db);
 ModuleRoutes(app, db);
 AssignmentRoutes(app, db);
 EnrollmentRoutes(app, db);
-QuizAttemptRoutes(app, db);
-QuestionRoutes(app, db);
+async function start() {
+  const connection = process.env.DATABASE_CONNECTION_STRING;
+  if (connection) await mongoose.connect(connection);
+  const quizzes = QuizzesDao(db, Boolean(connection));
+  const attempts = QuizAttemptsDao(db);
+  QuizRoutes(app, db, quizzes, attempts);
+  QuizAttemptRoutes(app, db, quizzes, attempts);
+  QuestionRoutes(app, db, quizzes);
 
-const port = process.env.PORT || 4000;
-app.listen(port, () => console.log(`Server listening on port ${port}`));
+  const port = process.env.PORT || 4000;
+  app.listen(port, () => console.log(`Server listening on port ${port}`));
+}
+
+start().catch((error: unknown) => {
+  console.error("Unable to start the Kambaz server:", error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});

@@ -1,23 +1,18 @@
+import { defaultQuizSettings } from "./settings";
 import type { Quiz, QuizAnswerKey, QuizAttempt, QuizQuestion } from "./types";
 
 export const quizzes: Quiz[] = [
   {
+    ...defaultQuizSettings,
     _id: "QZ101",
     courseId: "1234",
     title: "Quiz 1: Web Development Foundations",
     description: "D-owned integration quiz for the first complete attempt flow.",
     published: true,
-    availableFrom: null,
-    availableUntil: null,
-    dueAt: null,
-    timeLimitMinutes: 20,
     multipleAttempts: true,
     maxAttempts: 2,
     shuffleAnswers: false,
     oneQuestionAtATime: false,
-    lockQuestionsAfterAnswering: false,
-    accessCodeRequired: false,
-    accessCode: null,
     showCorrectAnswers: true,
   },
 ];

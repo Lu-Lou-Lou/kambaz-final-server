@@ -3,11 +3,11 @@ export type QuizQuestionType =
   | "TRUE_FALSE"
   | "FILL_IN_BLANK";
 
-export type Quiz = {
-  _id: string;
-  courseId: string;
+export type QuizSettings = {
   title: string;
   description: string;
+  quizType: "Graded Quiz" | "Practice Quiz" | "Graded Survey" | "Ungraded Survey";
+  assignmentGroup: "Quizzes" | "Exams" | "Assignments" | "Project";
   published: boolean;
   availableFrom: string | null;
   availableUntil: string | null;
@@ -20,8 +20,12 @@ export type Quiz = {
   lockQuestionsAfterAnswering: boolean;
   accessCodeRequired: boolean;
   accessCode: string | null;
+  webcamRequired: boolean;
   showCorrectAnswers: boolean;
+  showCorrectAnswersAt: string | null;
 };
+
+export type Quiz = QuizSettings & { _id: string; courseId: string };
 
 export type PublicQuiz = Omit<Quiz, "accessCode">;
 

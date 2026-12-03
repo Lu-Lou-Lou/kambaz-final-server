@@ -7,8 +7,6 @@ type AttemptQuestions = { questions: QuizQuestion[]; answerKey: QuizAnswerKey[] 
 export default function QuizAttemptsDao(db: Database) {
   const attemptQuestions = new Map<string, AttemptQuestions>();
 
-  const findQuiz = (quizId: string) =>
-    db.quizzes.find((quiz) => quiz._id === quizId);
   const findQuestions = (quizId: string) =>
     db.quizQuestions.filter((question) => question.quizId === quizId);
   const findAnswerKey = (quizId: string) => {
@@ -33,6 +31,16 @@ export default function QuizAttemptsDao(db: Database) {
       (attempt) =>
         attempt.quizId === quizId && attempt.studentId === studentId,
     );
+  const findLatestStudentAttempt = (quizId: string, studentId: string) =>
+    findStudentAttempts(quizId, studentId)
+      .filter((attempt) => attempt.status === "SUBMITTED" || attempt.status === "EXPIRED")
+      .sort((left, right) => right.attemptNumber - left.attemptNumber)[0];
+  const deleteAttemptsForQuiz = (quizId: string) => {
+    for (const attempt of db.quizAttempts) {
+      if (attempt.quizId === quizId) releaseAttemptQuestions(attempt);
+    }
+    db.quizAttempts = db.quizAttempts.filter((attempt) => attempt.quizId !== quizId);
+  };
   const createAttempt = ({
     quizId,
     studentId,
@@ -69,13 +77,14 @@ export default function QuizAttemptsDao(db: Database) {
   };
 
   return {
-    findQuiz,
     findQuestions,
     findAnswerKey,
     getAttemptQuestions,
     releaseAttemptQuestions,
     findAttempt,
     findStudentAttempts,
+    findLatestStudentAttempt,
+    deleteAttemptsForQuiz,
     createAttempt,
     saveAnswers,
   };

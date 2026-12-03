@@ -26,7 +26,7 @@ No variables are required for local development with the defaults. In production
 | `CLIENT_URL` | Allowed browser origin for credentialed requests. Defaults to `http://localhost:3000` outside production. |
 | `SESSION_SECRET` | Signs the session cookie. When omitted or blank in development, the server generates one at startup. Set a strong random value in the production environment. |
 
-Application data and sessions are currently held in memory and reset on restart.
+Set `DATABASE_CONNECTION_STRING` to enable MongoDB storage for quiz metadata and settings. The local server uses in-memory quiz data when this value is empty. Courses, questions, attempts, and sessions currently reset on restart.
 
 ## npm commands
 

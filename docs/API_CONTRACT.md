@@ -53,6 +53,34 @@ Seed ownership preserves the existing course IDs and enrollments.
 - `POST /courses/:courseId/modules` and `POST /courses/:courseId/assignments` require a faculty owner or admin.
 - `PUT` and `DELETE` on `/modules/:moduleId` and `/assignments/:assignmentId` check management permission using the stored resource's course. For duplicate assignment IDs, pass `?courseId=…` to select the record. A missing selector for an ambiguous ID returns 409. The selected record's stored course is still checked.
 
+## Quiz management
+
+Read access follows course membership. Students see published quizzes and
+their own latest score. Only the owning faculty member or an admin can create,
+update, or delete quizzes.
+
+| Method and path | Request | Result |
+| --- | --- | --- |
+| `GET /courses/:courseId/quizzes` | No body | `{ canManage, quizzes }` for this course. |
+| `POST /courses/:courseId/quizzes` | Optional settings, or `{}` for a new draft | Created quiz (201). |
+| `GET /courses/:courseId/quizzes/:quizId` | No body | Quiz, settings, question summary, and latest attempt summary. |
+| `PUT /courses/:courseId/quizzes/:quizId` | Quiz settings to change | Updated quiz. Set `published` to change publication. |
+| `DELETE /courses/:courseId/quizzes/:quizId` | No body | Removes the quiz and its related questions and attempts (204). |
+
+The quiz uses D’s `multipleAttempts` and `maxAttempts` fields. The
+server derives `accessCodeRequired` from `accessCode` and omits the code
+from student responses. `showCorrectAnswersAt` is an optional date when
+`showCorrectAnswers` is enabled. The question DAO calculates
+`questionCount` and `totalPoints`. The latest attempt summary contains
+`score`, `possiblePoints`, `submittedAt`, and `attemptNumber` or is
+`null`. Student answers and answer keys are excluded from these endpoints.
+
+Set `DATABASE_CONNECTION_STRING` to store quiz settings in MongoDB.
+Without a connection string the API uses the existing in-memory data for
+development, including the QZ101 fixture. New MongoDB collections start
+with an empty quiz list. C’s questions, D’s attempts, and A’s courses and
+sessions use the shared server’s existing storage.
+
 ## Faculty question editing
 
 All question editor routes require the owning faculty member or an admin. The
@@ -77,12 +105,12 @@ quiz store. For quiz listings, its `getQuestionSummary(quizId)` returns
 
 ## Quiz attempts and faculty preview
 
-The workflow currently uses the `QZ101` integration fixture in course `1234`.
+In-memory mode includes the `QZ101` integration fixture in course `1234`.
 The take response uses `MULTIPLE_CHOICE`, `TRUE_FALSE`, and `FILL_IN_BLANK`.
 Multiple-choice options are returned as `choices: [{_id, text}]`.
 Attempts use the questions and answer keys present when the attempt began.
 New attempts and faculty preview use the current question set.
-Teacher edits and attempts reset when the server restarts.
+Question edits and attempts reset when the server restarts.
 
 | Method and path | Request | Response and access |
 | --- | --- | --- |
