@@ -67,6 +67,12 @@ const attemptTimeExpired = (quiz: Quiz, attempt: QuizAttempt, now: number) => {
   return now >= startedAt + quiz.timeLimitMinutes * 60_000;
 };
 
+const attemptExpired = (quiz: Quiz, attempt: QuizAttempt, now: number) => {
+  if (attemptTimeExpired(quiz, attempt, now)) return true;
+  const availableUntil = parseDate(quiz.availableUntil);
+  return availableUntil !== null && now > availableUntil;
+};
+
 const answerFields = {
   MULTIPLE_CHOICE: new Set(["questionId", "selectedChoiceId"]),
   TRUE_FALSE: new Set(["questionId", "booleanAnswer"]),
@@ -361,7 +367,7 @@ export default function QuizAttemptRoutes(
       showCorrectAnswers: true,
     });
     const completed = await dao.completeAttempt(context.attempt, {
-      status: attemptTimeExpired(context.quiz, context.attempt, now)
+      status: attemptExpired(context.quiz, context.attempt, now)
         ? "EXPIRED"
         : "SUBMITTED",
       submittedAt: new Date(now).toISOString(),
