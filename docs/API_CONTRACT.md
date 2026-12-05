@@ -6,7 +6,7 @@ All API paths below are relative to `/api`. Send JSON for requests with a body. 
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `POST /users/signup` | `{ username, password }` | New student profile and session cookie |
+| `POST /users/signup` | `{ username, password, role? }` | New student or faculty profile and session cookie |
 | `POST /users/signin` | `{ username, password }` | Profile and session cookie |
 | `GET /users/profile` | Session cookie | Current profile with `Cache-Control: no-store` |
 | `PUT /users/:userId` | Partial profile fields | Updated profile. The ID must match the session user. |
@@ -21,10 +21,9 @@ const api = axios.create({ baseURL: serverUrl + "/api", withCredentials: true })
 const { data: currentUser } = await api.get("/users/profile");
 ```
 
-Sessions and the shared in-memory A/C data reset when the server restarts.
-When `DATABASE_CONNECTION_STRING` is configured, quiz settings and D's attempt
-records persist in MongoDB. Fixture credentials and the session configuration
-are retained for this phase.
+Signup defaults to `STUDENT` and also accepts `FACULTY`. Other supplied roles return 400. Profile updates preserve the user ID and role.
+
+With MongoDB configured, users, courses, enrollments, sessions, quiz settings, questions and answer keys, and attempts persist across restarts. Sessions store the user ID. Each authenticated request reloads the profile and role. The original cookie remains usable across server restarts while the session remains valid and the signing secret is unchanged.
 
 ## Courses and enrollment
 
@@ -78,13 +77,7 @@ from student responses. `showCorrectAnswersAt` is an optional date when
 `score`, `possiblePoints`, `submittedAt`, and `attemptNumber` or is
 `null`. Student answers and answer keys are excluded from these endpoints.
 
-Set `DATABASE_CONNECTION_STRING` to store quiz settings and D's quiz attempts in MongoDB.
-Without a connection string the API uses the existing in-memory data for
-development, including the QZ101 fixture. New MongoDB collections start
-with an empty quiz list. Attempt records include the question and answer-key
-snapshot captured when the attempt begins, so in-progress and submitted attempts
-can be restored after a server restart. C’s editable questions and A’s courses
-and sessions continue to use the shared server’s existing storage.
+MongoDB stores quiz settings, live questions with their answer keys, and attempts. The first initialization can insert the `QZ101` fixture for course `1234` if its quiz and question IDs are available. Existing records retain their contents. The completion marker prevents fixture recreation on restart. Without a connection string the API serves the fixtures from memory.
 
 ## Faculty question editing
 
@@ -104,9 +97,7 @@ True/false uses `type: "true-false"` and a boolean `correctAnswer`. Fill in
 the blank uses `type: "fill-in-the-blank"`, `acceptedAnswers`, and `ignoreCase`.
 The editor returns `_id` and `quizId` along with the draft fields.
 
-The question DAO stores student-facing questions and grading keys in the shared
-quiz store. For quiz listings, its `getQuestionSummary(quizId)` returns
-`{ questionCount, totalPoints }`.
+MongoDB stores each live question and grading key in one document. Editor reads assemble the existing faculty format. Take responses use an explicit student-safe projection. Quiz summaries compute `questionCount` and `totalPoints` from the live questions.
 
 ## Quiz attempts and faculty preview
 
@@ -115,9 +106,7 @@ The take response uses `MULTIPLE_CHOICE`, `TRUE_FALSE`, and `FILL_IN_BLANK`.
 Multiple-choice options are returned as `choices: [{_id, text}]`.
 Attempts use the questions and answer keys present when the attempt began.
 New attempts and faculty preview use the current question set.
-Question edits still reset when the server restarts because C's question DAO is
-in memory. D's attempts persist when `DATABASE_CONNECTION_STRING` is configured;
-without it, attempts also reset with the process.
+Live edits leave existing attempt snapshots intact. Question edits and attempts survive restarts with MongoDB configured. Both reset in fallback mode.
 
 | Method and path | Request | Response and access |
 | --- | --- | --- |
@@ -148,23 +137,23 @@ shape and displays the first configured answer.
 
 ## Shared authorization helpers
 
-Import these functions from `Kambaz/http.ts`. `Database` is the shared database shape and `Course` is its course record type. Stop the handler immediately when a guard fails because it has already sent the error response.
+Import these functions from `Kambaz/http.ts`. `Database` is the shared database shape and `Course` is its course record type. `CourseAuthorization` supplies the course and enrollment DAOs. Stop the handler immediately when a guard fails because it has already sent the error response.
 
 | Signature | Success | Failure |
 | --- | --- | --- |
 | `requireUser(req: Request, res: Response): Omit<User, "password"> \| undefined` | Session user | Sends 401, returns `undefined` |
 | `requireFaculty(req: Request, res: Response): boolean` | `true` for faculty or admin | Sends 401 or 403, returns `false` |
-| `requireCourseOwner(req: Request, res: Response, db: Database, courseId: string): Course \| undefined` | Stored course for its faculty owner or an admin | Sends 401, 403, or 404, returns `undefined` |
-| `requireCourseAccess(req: Request, res: Response, db: Database, courseId: string): Course \| undefined` | Stored course for its faculty owner, an enrolled student, or an admin | Sends 401, 403, or 404, returns `undefined` |
+| `requireCourseOwner(req: Request, res: Response, access: CourseAuthorization, courseId: string): Promise<Course \| undefined>` | Stored course for its faculty owner or an admin | Sends 401, 403, or 404, returns `undefined` |
+| `requireCourseAccess(req: Request, res: Response, access: CourseAuthorization, courseId: string): Promise<Course \| undefined>` | Stored course for its faculty owner, an enrolled student, or an admin | Sends 401, 403, or 404, returns `undefined` |
 
 ```ts
 // Course-scoped read
-const course = requireCourseAccess(req, res, db, req.params.courseId);
+const course = await requireCourseAccess(req, res, access, req.params.courseId);
 if (!course) return;
 // Use course._id to query records for the authorized course.
 
 // Existing resource write after authentication and stored-resource lookup
-const managedCourse = requireCourseOwner(req, res, db, storedResource.course);
+const managedCourse = await requireCourseOwner(req, res, access, storedResource.course);
 if (!managedCourse) return;
 // Apply the validated update to storedResource.
 ```

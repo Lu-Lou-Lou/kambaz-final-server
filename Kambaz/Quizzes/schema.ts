@@ -2,8 +2,9 @@ import mongoose from "mongoose";
 import { assignmentGroups, defaultQuizSettings, quizTypes } from "./settings";
 import type { Quiz } from "./types";
 
-const schema = new mongoose.Schema<Quiz>({
+const schema = new mongoose.Schema<Quiz & { demoFixture?: boolean }>({
   _id: String,
+  demoFixture: { type: Boolean, select: false },
   courseId: { type: String, required: true, index: true },
   title: { type: String, required: true, default: defaultQuizSettings.title },
   description: { type: String, default: defaultQuizSettings.description },

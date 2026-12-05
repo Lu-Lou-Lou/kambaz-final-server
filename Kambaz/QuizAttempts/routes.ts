@@ -4,7 +4,7 @@ import {
   requireCourseAccess,
   requireCourseOwner,
   requireUser,
-  type Database,
+  type CourseAuthorization,
 } from "../http";
 import { gradeAnswers } from "../Quizzes/grading";
 import type {
@@ -16,6 +16,7 @@ import type {
 } from "../Quizzes/types";
 import type { QuizDao } from "../Quizzes/dao";
 import { mayShowCorrectAnswers, publicQuiz } from "../Quizzes/settings";
+import { studentQuestion, type QuestionsRepository } from "../Questions/dao";
 import type QuizAttemptsDao from "./dao";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -178,7 +179,7 @@ function studentResult(attempt: QuizAttempt, quiz: Quiz): QuizAttempt {
 }
 
 export default function QuizAttemptRoutes(
-  app: Express, db: Database, quizzes: QuizDao, dao: ReturnType<typeof QuizAttemptsDao>,
+  app: Express, access: CourseAuthorization, quizzes: QuizDao, dao: ReturnType<typeof QuizAttemptsDao>, questionsDao: QuestionsRepository,
 ) {
 
   const findQuizInCourse = async (
@@ -210,14 +211,14 @@ export default function QuizAttemptRoutes(
       res.status(404).json({ message: "Quiz not found." });
       return;
     }
-    if (!requireCourseAccess(req, res, db, quiz.courseId)) return;
+    if (!await requireCourseAccess(req, res, access, quiz.courseId)) return;
     return { attempt, quiz };
   };
 
   app.get("/api/courses/:courseId/quizzes/:quizId/take", async (req, res) => {
     const user = requireUser(req, res);
     if (!user) return;
-    if (!requireCourseAccess(req, res, db, req.params.courseId)) return;
+    if (!await requireCourseAccess(req, res, access, req.params.courseId)) return;
     const quiz = await findQuizInCourse(req.params.courseId, req.params.quizId, res);
     if (!quiz) return;
 
@@ -225,7 +226,7 @@ export default function QuizAttemptRoutes(
       res.json({
         quiz: publicQuiz(quiz),
         questions: shuffledQuestions(
-          dao.findQuestions(quiz._id),
+          await questionsDao.findStudentQuestions(quiz._id),
           quiz.shuffleAnswers,
         ),
         eligibility: {
@@ -246,8 +247,8 @@ export default function QuizAttemptRoutes(
     const attempts = dao.findStudentAttempts(quiz._id, user._id);
     const activeAttempt = attempts.find((attempt) => attempt.status === "IN_PROGRESS") ?? null;
     const questions = activeAttempt
-      ? dao.getAttemptQuestions(activeAttempt).questions
-      : dao.findQuestions(quiz._id);
+      ? dao.getAttemptQuestions(activeAttempt).questions.map(studentQuestion)
+      : await questionsDao.findStudentQuestions(quiz._id);
     res.json({
       quiz: publicQuiz(quiz),
       questions: shuffledQuestions(questions, quiz.shuffleAnswers),
@@ -257,46 +258,48 @@ export default function QuizAttemptRoutes(
   });
 
   app.post("/api/courses/:courseId/quizzes/:quizId/attempts", async (req, res) => {
-    const user = student(req, res);
-    if (!user) return;
-    if (!requireCourseAccess(req, res, db, req.params.courseId)) return;
-    const quiz = await findQuizInCourse(req.params.courseId, req.params.quizId, res);
-    if (!quiz) return;
-    if (!isRecord(req.body)) {
-      res.status(400).json({ message: "Provide an attempt request object." });
-      return;
-    }
-    if (
-      quiz.accessCodeRequired &&
-      req.body.accessCode !== quiz.accessCode
-    ) {
-      res.status(403).json({ message: "The quiz access code is incorrect." });
-      return;
-    }
+    await quizzes.withQuizWrite(req.params.quizId, async () => {
+      const user = student(req, res);
+      if (!user) return;
+      if (!await requireCourseAccess(req, res, access, req.params.courseId)) return;
+      const quiz = await findQuizInCourse(req.params.courseId, req.params.quizId, res);
+      if (!quiz) return;
+      if (!isRecord(req.body)) {
+        res.status(400).json({ message: "Provide an attempt request object." });
+        return;
+      }
+      if (
+        quiz.accessCodeRequired &&
+        req.body.accessCode !== quiz.accessCode
+      ) {
+        res.status(403).json({ message: "The quiz access code is incorrect." });
+        return;
+      }
 
-    const attempts = dao.findStudentAttempts(quiz._id, user._id);
-    const active = attempts.find(
-      (attempt) => attempt.status === "IN_PROGRESS",
-    );
-    if (active) {
-      res.json(active);
-      return;
-    }
-    const currentEligibility = eligibility(quiz, attempts, Date.now());
-    if (!currentEligibility.canStart) {
-      res.status(403).json({ message: currentEligibility.reason });
-      return;
-    }
-    const questions = dao.findQuestions(quiz._id);
-    res.json(
-      await dao.createAttempt({
-        quizId: quiz._id,
-        studentId: user._id,
-        attemptNumber: currentEligibility.attemptsUsed + 1,
-        possiblePoints: possiblePoints(questions),
-        startedAt: new Date().toISOString(),
-      }, { questions, answerKey: dao.findAnswerKey(quiz._id) }),
-    );
+      const attempts = dao.findStudentAttempts(quiz._id, user._id);
+      const active = attempts.find(
+        (attempt) => attempt.status === "IN_PROGRESS",
+      );
+      if (active) {
+        res.json(active);
+        return;
+      }
+      const currentEligibility = eligibility(quiz, attempts, Date.now());
+      if (!currentEligibility.canStart) {
+        res.status(403).json({ message: currentEligibility.reason });
+        return;
+      }
+      const { questions, answerKey } = await questionsDao.getQuestionSnapshot(quiz._id);
+      res.json(
+        await dao.createAttempt({
+          quizId: quiz._id,
+          studentId: user._id,
+          attemptNumber: currentEligibility.attemptsUsed + 1,
+          possiblePoints: possiblePoints(questions),
+          startedAt: new Date().toISOString(),
+        }, { questions, answerKey }),
+      );
+    });
   });
 
   app.put("/api/quiz-attempts/:attemptId/answers", async (req, res) => {
@@ -384,7 +387,7 @@ export default function QuizAttemptRoutes(
       res.status(404).json({ message: "Quiz not found." });
       return;
     }
-    if (!requireCourseAccess(req, res, db, quiz.courseId)) return;
+    if (!await requireCourseAccess(req, res, access, quiz.courseId)) return;
     const latest = dao.findLatestStudentAttempt(quiz._id, user._id);
     res.set("Cache-Control", "no-store").json(latest ? studentResult(latest, quiz) : null);
   });
@@ -397,7 +400,7 @@ export default function QuizAttemptRoutes(
       res.status(404).json({ message: "Quiz not found." });
       return;
     }
-    if (!requireCourseAccess(req, res, db, quiz.courseId)) return;
+    if (!await requireCourseAccess(req, res, access, quiz.courseId)) return;
     const attempts = dao.findStudentAttempts(quiz._id, user._id)
       .filter(terminalAttempt)
       .sort((left, right) => right.attemptNumber - left.attemptNumber)
@@ -412,8 +415,8 @@ export default function QuizAttemptRoutes(
       res.status(404).json({ message: "Quiz not found." });
       return;
     }
-    if (!requireCourseOwner(req, res, db, quiz.courseId)) return;
-    const questions = dao.findQuestions(quiz._id);
+    if (!await requireCourseOwner(req, res, access, quiz.courseId)) return;
+    const { questions, answerKey } = await questionsDao.getQuestionSnapshot(quiz._id);
     const answers = readAnswers(req.body, questions);
     if (!answers) {
       res.status(400).json({ message: "Provide valid quiz answers." });
@@ -423,7 +426,7 @@ export default function QuizAttemptRoutes(
     const results = gradeAnswers({
       questions,
       answers,
-      answerKey: dao.findAnswerKey(quiz._id),
+      answerKey,
       showCorrectAnswers: mayShowCorrectAnswers(quiz),
     });
     const preview: QuizAttempt = {

@@ -150,19 +150,10 @@ export default function QuizAttemptsDao(db: Database, persistent = false) {
     });
   };
 
-  const findQuestions = (quizId: string) =>
-    db.quizQuestions.filter((question) => question.quizId === quizId);
-  const findAnswerKey = (quizId: string) => {
-    const questionIds = new Set(
-      findQuestions(quizId).map((question) => question._id),
-    );
-    return db.quizAnswerKeys.filter((answer) =>
-      questionIds.has(answer.questionId),
-    );
-  };
-  const getAttemptQuestions = (attempt: QuizAttempt) => attemptQuestions.get(attempt._id) ?? {
-    questions: findQuestions(attempt.quizId),
-    answerKey: findAnswerKey(attempt.quizId),
+  const getAttemptQuestions = (attempt: QuizAttempt) => {
+    const snapshot = attemptQuestions.get(attempt._id);
+    if (!snapshot) throw new Error("Missing question snapshot for active attempt.");
+    return snapshot;
   };
   const releaseAttemptQuestions = (attempt: QuizAttempt) => {
     attemptQuestions.delete(attempt._id);
@@ -262,10 +253,7 @@ export default function QuizAttemptsDao(db: Database, persistent = false) {
 
   return {
     initialize,
-    findQuestions,
-    findAnswerKey,
     getAttemptQuestions,
-    releaseAttemptQuestions,
     findAttempt,
     findStudentAttempts,
     findLatestStudentAttempt,

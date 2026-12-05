@@ -1,8 +1,16 @@
 import "express-session";
-import type { User } from "./Users/dao";
+import type { PublicUser } from "./Users/dao";
 
 declare module "express-session" {
   interface SessionData {
-    currentUser?: Omit<User, "password">;
+    userId?: string;
+  }
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      currentUser?: PublicUser;
+    }
   }
 }

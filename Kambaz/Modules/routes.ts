@@ -1,17 +1,17 @@
 import type { Express } from "express";
 import ModulesDao from "./dao";
-import { readChanges, requireCourseAccess, requireCourseOwner, requireFaculty, type Database } from "../http";
+import { readChanges, requireCourseAccess, requireCourseOwner, requireFaculty, type Database, type CourseAuthorization } from "../http";
 
 const defaults = { name: "", description: "" };
 
-export default function ModuleRoutes(app: Express, db: Database) {
+export default function ModuleRoutes(app: Express, db: Database, access: CourseAuthorization) {
   const dao = ModulesDao(db);
-  app.get("/api/courses/:courseId/modules", (req, res) => {
-    const course = requireCourseAccess(req, res, db, req.params.courseId);
+  app.get("/api/courses/:courseId/modules", async (req, res) => {
+    const course = await requireCourseAccess(req, res, access, req.params.courseId);
     if (course) res.json(dao.findModulesForCourse(course._id));
   });
-  app.post("/api/courses/:courseId/modules", (req, res) => {
-    const course = requireCourseOwner(req, res, db, req.params.courseId);
+  app.post("/api/courses/:courseId/modules", async (req, res) => {
+    const course = await requireCourseOwner(req, res, access, req.params.courseId);
     if (!course) return;
     const changes = readChanges(req.body, defaults);
     if (!changes?.name) {
@@ -20,14 +20,14 @@ export default function ModuleRoutes(app: Express, db: Database) {
     }
     res.json(dao.createModule(course._id, { ...defaults, ...changes }));
   });
-  app.put("/api/modules/:moduleId", (req, res) => {
+  app.put("/api/modules/:moduleId", async (req, res) => {
     if (!requireFaculty(req, res)) return;
     const item = dao.findModule(req.params.moduleId);
     if (!item) {
       res.status(404).json({ message: "Module not found." });
       return;
     }
-    if (!requireCourseOwner(req, res, db, item.course)) return;
+    if (!await requireCourseOwner(req, res, access, item.course)) return;
     const changes = readChanges(req.body, defaults);
     if (!changes) {
       res.status(400).json({ message: "Provide valid module fields." });
@@ -35,14 +35,14 @@ export default function ModuleRoutes(app: Express, db: Database) {
     }
     res.json(dao.updateModule(item, changes));
   });
-  app.delete("/api/modules/:moduleId", (req, res) => {
+  app.delete("/api/modules/:moduleId", async (req, res) => {
     if (!requireFaculty(req, res)) return;
     const item = dao.findModule(req.params.moduleId);
     if (!item) {
       res.status(404).json({ message: "Module not found." });
       return;
     }
-    if (!requireCourseOwner(req, res, db, item.course)) return;
+    if (!await requireCourseOwner(req, res, access, item.course)) return;
     dao.deleteModule(item._id);
     res.sendStatus(200);
   });

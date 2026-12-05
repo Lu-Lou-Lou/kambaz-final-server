@@ -5,6 +5,19 @@ import { defaultQuizSettings } from "./settings";
 import type { Quiz, QuizSettings } from "./types";
 
 export default function QuizzesDao(db: Database, persistent: boolean) {
+  // Serialize child creation with deletion and concurrent starts on this server.
+  const pendingWrites = new Map<string, Promise<unknown>>();
+  async function withQuizWrite<T>(quizId: string, write: () => Promise<T>): Promise<T> {
+    const previous = pendingWrites.get(quizId);
+    const current = previous ? previous.then(write, write) : write();
+    pendingWrites.set(quizId, current);
+    try {
+      return await current;
+    } finally {
+      if (pendingWrites.get(quizId) === current) pendingWrites.delete(quizId);
+    }
+  }
+
   const findQuizzesForCourse = async (courseId: string) => {
     const quizzes = persistent
       ? await model.find({ courseId }).lean()
@@ -53,14 +66,10 @@ export default function QuizzesDao(db: Database, persistent: boolean) {
       if (index === -1) return false;
       db.quizzes.splice(index, 1);
     }
-    const questionIds = new Set(db.quizQuestions.filter((question) => question.quizId === quiz._id)
-      .map((question) => question._id));
-    db.quizQuestions = db.quizQuestions.filter((question) => question.quizId !== quiz._id);
-    db.quizAnswerKeys = db.quizAnswerKeys.filter((answer) => !questionIds.has(answer.questionId));
     return true;
   };
 
-  return { findQuizzesForCourse, findQuiz, createQuiz, updateQuiz, deleteQuiz };
+  return { withQuizWrite, findQuizzesForCourse, findQuiz, createQuiz, updateQuiz, deleteQuiz };
 }
 
 export type QuizDao = ReturnType<typeof QuizzesDao>;

@@ -1,15 +1,13 @@
 import type { Express, Request, Response } from "express";
-import { requireCourseOwner, requireUser, type Database } from "../http";
+import { requireCourseOwner, requireUser, type CourseAuthorization } from "../http";
 import type { QuizDao } from "../Quizzes/dao";
-import type { Quiz } from "../Quizzes/types";
-import QuestionsDao from "./dao";
+import type { QuestionsRepository } from "./dao";
 import { readQuestion } from "./validation";
 
 const questionsPath = "/api/quizzes/:quizId/questions";
 const questionPath = `${questionsPath}/:questionId`;
 
-export default function QuestionRoutes(app: Express, db: Database, quizzes: QuizDao) {
-  const dao = QuestionsDao(db);
+export default function QuestionRoutes(app: Express, access: CourseAuthorization, quizzes: QuizDao, dao: QuestionsRepository) {
 
   async function managedQuiz(req: Request<{ quizId: string }>, res: Response) {
     if (!requireUser(req, res)) return;
@@ -18,51 +16,49 @@ export default function QuestionRoutes(app: Express, db: Database, quizzes: Quiz
       res.status(404).json({ message: "Quiz not found." });
       return;
     }
-    if (requireCourseOwner(req, res, db, quiz.courseId)) return quiz;
-  }
-
-  function findTarget(quiz: Quiz, questionId: string, res: Response) {
-    const question = dao.findQuestion(quiz._id, questionId);
-    if (!question) res.status(404).json({ message: "Question not found for this quiz." });
-    return question;
+    if (await requireCourseOwner(req, res, access, quiz.courseId)) return quiz;
   }
 
   app.get(questionsPath, async (req, res) => {
     const quiz = await managedQuiz(req, res);
     if (!quiz) return;
-    res.set("Cache-Control", "no-store").json(dao.findQuestionsForQuiz(quiz._id));
+    res.set("Cache-Control", "no-store").json(await dao.findQuestionsForQuiz(quiz._id));
   });
 
   app.post(questionsPath, async (req, res) => {
-    const quiz = await managedQuiz(req, res);
-    if (!quiz) return;
-    const draft = readQuestion(req.body);
-    if (typeof draft === "string") {
-      res.status(400).json({ message: draft });
-      return;
-    }
-    res.status(201).json(dao.createQuestion(quiz._id, draft));
+    await quizzes.withQuizWrite(req.params.quizId, async () => {
+      const quiz = await managedQuiz(req, res);
+      if (!quiz) return;
+      const draft = readQuestion(req.body);
+      if (typeof draft === "string") {
+        res.status(400).json({ message: draft });
+        return;
+      }
+      res.status(201).json(await dao.createQuestion(quiz._id, draft));
+    });
   });
 
   app.put(questionPath, async (req, res) => {
     const quiz = await managedQuiz(req, res);
     if (!quiz) return;
-    const target = findTarget(quiz, req.params.questionId, res);
-    if (!target) return;
+    if (!await dao.hasQuestion(quiz._id, req.params.questionId)) {
+      res.status(404).json({ message: "Question not found for this quiz." });
+      return;
+    }
     const draft = readQuestion(req.body);
     if (typeof draft === "string") {
       res.status(400).json({ message: draft });
       return;
     }
-    res.json(dao.replaceQuestion(target, draft));
+    const updated = await dao.replaceQuestion(quiz._id, req.params.questionId, draft);
+    if (updated) res.json(updated);
+    else res.status(404).json({ message: "Question not found for this quiz." });
   });
 
   app.delete(questionPath, async (req, res) => {
     const quiz = await managedQuiz(req, res);
     if (!quiz) return;
-    const target = findTarget(quiz, req.params.questionId, res);
-    if (!target) return;
-    dao.deleteQuestion(target);
-    res.sendStatus(204);
+    if (await dao.deleteQuestion(quiz._id, req.params.questionId)) res.sendStatus(204);
+    else res.status(404).json({ message: "Question not found for this quiz." });
   });
 }

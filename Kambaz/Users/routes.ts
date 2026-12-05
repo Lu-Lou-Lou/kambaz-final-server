@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from "express";
-import UsersDao from "./dao";
-import type { Credentials, User, UserUpdates } from "./dao";
+import { isDuplicateKey } from "../Database/initialize";
+import type { Credentials, PublicUser, UsersRepository, UserUpdates } from "./dao";
 
 function readCredentials(body: unknown): Credentials | null {
   if (!body || typeof body !== "object") return null;
@@ -10,33 +10,35 @@ function readCredentials(body: unknown): Credentials | null {
     : null;
 }
 
-function publicUser(user: User) {
-  const { password: _password, ...profile } = user;
-  return profile;
-}
-
 const profileFields = ["username", "password", "firstName", "lastName", "email", "dob"] as const;
 
-export default function UserRoutes(app: Express, db: Parameters<typeof UsersDao>[0]) {
-  const dao = UsersDao(db);
-  const startSession = (req: Request, res: Response, user: User) => {
+export default function UserRoutes(app: Express, dao: UsersRepository) {
+  const duplicateUsername = (res: Response) => res.status(400).json({ message: "Username already in use" });
+
+  const startSession = (req: Request, res: Response, user: PublicUser) => {
     req.session.regenerate((error) => {
       if (error) {
         res.status(500).json({ message: "Unable to start the session." });
         return;
       }
-      req.session.currentUser = publicUser(user);
-      res.json(req.session.currentUser);
+      req.session.userId = user._id;
+      req.session.save((saveError) => {
+        if (saveError) {
+          res.status(500).json({ message: "Unable to start the session." });
+          return;
+        }
+        res.json(user);
+      });
     });
   };
 
-  const signin = (req: Request, res: Response) => {
+  const signin = async (req: Request, res: Response) => {
     const credentials = readCredentials(req.body);
     if (!credentials) {
       res.status(400).json({ message: "Username and password are required." });
       return;
     }
-    const user = dao.findUserByCredentials(credentials.username, credentials.password);
+    const user = await dao.findUserByCredentials(credentials.username, credentials.password);
     if (!user) {
       res.status(401).json({ message: "Invalid username or password." });
       return;
@@ -44,22 +46,34 @@ export default function UserRoutes(app: Express, db: Parameters<typeof UsersDao>
     startSession(req, res, user);
   };
 
-  const signup = (req: Request, res: Response) => {
+  const signup = async (req: Request, res: Response) => {
     const credentials = readCredentials(req.body);
     if (!credentials) {
       res.status(400).json({ message: "Username and password are required." });
       return;
     }
-    if (dao.findUserByUsername(credentials.username)) {
-      res.status(400).json({ message: "Username already in use" });
+    const { role = "STUDENT" } = req.body;
+    if (role !== "STUDENT" && role !== "FACULTY") {
+      res.status(400).json({ message: "Role must be STUDENT or FACULTY." });
       return;
     }
-    startSession(req, res, dao.createUser(credentials));
+    if (await dao.findUserByUsername(credentials.username)) {
+      duplicateUsername(res);
+      return;
+    }
+    try {
+      const user = await dao.createUser(credentials, role);
+      if (user) startSession(req, res, user);
+      else duplicateUsername(res);
+    } catch (error) {
+      if (!isDuplicateKey(error)) throw error;
+      duplicateUsername(res);
+    }
   };
 
-  const updateUser = (req: Request<{ userId: string }, unknown, unknown>, res: Response) => {
+  const updateUser = async (req: Request<{ userId: string }, unknown, unknown>, res: Response) => {
     const { userId } = req.params;
-    const currentUser = req.session.currentUser;
+    const currentUser = req.currentUser;
     if (!currentUser) {
       res.status(401).json({ message: "Sign in to update your profile." });
       return;
@@ -89,27 +103,29 @@ export default function UserRoutes(app: Express, db: Parameters<typeof UsersDao>
         res.status(400).json({ message: "Username is required." });
         return;
       }
-      const existing = dao.findUserByUsername(updates.username);
+      const existing = await dao.findUserByUsername(updates.username);
       if (existing && existing._id !== userId) {
         res.status(400).json({ message: "Username already in use" });
         return;
       }
     }
     if (updates.password === "") delete updates.password;
-    const user = dao.updateUser(userId, updates);
-    if (!user) {
-      res.status(404).json({ message: "User not found." });
-      return;
+    try {
+      const user = await dao.updateUser(userId, updates);
+      if (user === null) duplicateUsername(res);
+      else if (!user) res.status(404).json({ message: "User not found." });
+      else res.json(user);
+    } catch (error) {
+      if (!isDuplicateKey(error)) throw error;
+      duplicateUsername(res);
     }
-    req.session.currentUser = publicUser(user);
-    res.json(req.session.currentUser);
   };
 
   app.post("/api/users/signin", signin);
   app.post("/api/users/signup", signup);
   app.get("/api/users/profile", (req, res) => {
     res.set("Cache-Control", "no-store");
-    const user = req.session.currentUser;
+    const user = req.currentUser;
     if (user) res.json(user);
     else res.status(401).json({ message: "Sign in to view your profile." });
   });

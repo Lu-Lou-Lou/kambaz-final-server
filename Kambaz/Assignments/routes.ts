@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from "express";
 import AssignmentsDao from "./dao";
-import { readChanges, requireCourseAccess, requireCourseOwner, requireFaculty, type Database } from "../http";
+import { readChanges, requireCourseAccess, requireCourseOwner, requireFaculty, type Database, type CourseAuthorization } from "../http";
 
 const defaults = {
   name: "", description: "", points: 100, dueDate: "", availableFrom: "", availableUntil: "",
@@ -8,7 +8,7 @@ const defaults = {
   textEntry: false, websiteUrl: false, mediaRecordings: false, studentAnnotation: false, fileUpload: false, notes: "",
 };
 
-export default function AssignmentRoutes(app: Express, db: Database) {
+export default function AssignmentRoutes(app: Express, db: Database, access: CourseAuthorization) {
   const dao = AssignmentsDao(db);
   function findTarget(req: Request<{ assignmentId: string }>, res: Response) {
     const scope = req.query.courseId;
@@ -25,12 +25,12 @@ export default function AssignmentRoutes(app: Express, db: Database) {
       return matches[0];
     }
   }
-  app.get("/api/courses/:courseId/assignments", (req, res) => {
-    const course = requireCourseAccess(req, res, db, req.params.courseId);
+  app.get("/api/courses/:courseId/assignments", async (req, res) => {
+    const course = await requireCourseAccess(req, res, access, req.params.courseId);
     if (course) res.json(dao.findAssignmentsForCourse(course._id));
   });
-  app.post("/api/courses/:courseId/assignments", (req, res) => {
-    const course = requireCourseOwner(req, res, db, req.params.courseId);
+  app.post("/api/courses/:courseId/assignments", async (req, res) => {
+    const course = await requireCourseOwner(req, res, access, req.params.courseId);
     if (!course) return;
     const changes = readChanges(req.body, defaults);
     if (!changes?.name) {
@@ -39,10 +39,10 @@ export default function AssignmentRoutes(app: Express, db: Database) {
     }
     res.json(dao.createAssignment(course._id, { ...defaults, ...changes }));
   });
-  app.put("/api/assignments/:assignmentId", (req, res) => {
+  app.put("/api/assignments/:assignmentId", async (req, res) => {
     if (!requireFaculty(req, res)) return;
     const item = findTarget(req, res);
-    if (!item || !requireCourseOwner(req, res, db, item.course)) return;
+    if (!item || !await requireCourseOwner(req, res, access, item.course)) return;
     const changes = readChanges(req.body, defaults);
     if (!changes) {
       res.status(400).json({ message: "Provide valid assignment fields." });
@@ -50,10 +50,10 @@ export default function AssignmentRoutes(app: Express, db: Database) {
     }
     res.json(dao.updateAssignment(item, changes));
   });
-  app.delete("/api/assignments/:assignmentId", (req, res) => {
+  app.delete("/api/assignments/:assignmentId", async (req, res) => {
     if (!requireFaculty(req, res)) return;
     const item = findTarget(req, res);
-    if (!item || !requireCourseOwner(req, res, db, item.course)) return;
+    if (!item || !await requireCourseOwner(req, res, access, item.course)) return;
     dao.deleteAssignment(item);
     res.sendStatus(200);
   });
