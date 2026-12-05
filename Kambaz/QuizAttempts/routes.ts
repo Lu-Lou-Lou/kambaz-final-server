@@ -128,6 +128,27 @@ const parseAnswers = (
 const readAnswers = (body: unknown, questions: QuizQuestion[]) =>
   isRecord(body) ? parseAnswers(body.answers, questions) : null;
 
+const sameAnswer = (left: AttemptAnswer, right: AttemptAnswer) => {
+  if (left.questionId !== right.questionId) return false;
+  if ("selectedChoiceId" in left) {
+    return "selectedChoiceId" in right &&
+      left.selectedChoiceId === right.selectedChoiceId;
+  }
+  if ("booleanAnswer" in left) {
+    return "booleanAnswer" in right &&
+      left.booleanAnswer === right.booleanAnswer;
+  }
+  return "textAnswer" in right && left.textAnswer === right.textAnswer;
+};
+
+const preservesLockedAnswers = (
+  savedAnswers: AttemptAnswer[],
+  nextAnswers: AttemptAnswer[],
+) => savedAnswers.every((saved) => {
+  const next = nextAnswers.find((answer) => answer.questionId === saved.questionId);
+  return next !== undefined && sameAnswer(saved, next);
+});
+
 const student = (req: Request, res: Response) => {
   const user = requireUser(req, res);
   if (!user) return;
@@ -268,7 +289,7 @@ export default function QuizAttemptRoutes(
     }
     const questions = dao.findQuestions(quiz._id);
     res.json(
-      dao.createAttempt({
+      await dao.createAttempt({
         quizId: quiz._id,
         studentId: user._id,
         attemptNumber: currentEligibility.attemptsUsed + 1,
@@ -297,7 +318,19 @@ export default function QuizAttemptRoutes(
       res.status(400).json({ message: "Provide valid quiz answers." });
       return;
     }
-    res.json(dao.saveAnswers(context.attempt, answers));
+    if (
+      context.quiz.lockQuestionsAfterAnswering &&
+      !preservesLockedAnswers(context.attempt.answers, answers)
+    ) {
+      res.status(409).json({ message: "Locked answers cannot be changed." });
+      return;
+    }
+    const saved = await dao.saveAnswers(context.attempt, answers);
+    if (!saved) {
+      res.status(409).json({ message: "This attempt changed. Reload it before saving again." });
+      return;
+    }
+    res.json(saved);
   });
 
   app.post("/api/quiz-attempts/:attemptId/submit", async (req, res) => {
@@ -313,6 +346,13 @@ export default function QuizAttemptRoutes(
       res.status(400).json({ message: "Provide valid quiz answers." });
       return;
     }
+    if (
+      context.quiz.lockQuestionsAfterAnswering &&
+      !preservesLockedAnswers(context.attempt.answers, answers)
+    ) {
+      res.status(409).json({ message: "Locked answers cannot be changed." });
+      return;
+    }
     const now = Date.now();
     const results = gradeAnswers({
       questions,
@@ -320,7 +360,7 @@ export default function QuizAttemptRoutes(
       answerKey,
       showCorrectAnswers: true,
     });
-    Object.assign(context.attempt, {
+    const completed = await dao.completeAttempt(context.attempt, {
       status: attemptTimeExpired(context.quiz, context.attempt, now)
         ? "EXPIRED"
         : "SUBMITTED",
@@ -328,9 +368,12 @@ export default function QuizAttemptRoutes(
       answers,
       score: results.reduce((sum, result) => sum + result.awardedPoints, 0),
       questionResults: results,
-    } satisfies Partial<QuizAttempt>);
-    dao.releaseAttemptQuestions(context.attempt);
-    res.json(studentResult(context.attempt, context.quiz));
+    });
+    if (!completed) {
+      res.status(409).json({ message: "This attempt has already been submitted." });
+      return;
+    }
+    res.json(studentResult(completed, context.quiz));
   });
 
   app.get("/api/quizzes/:quizId/attempts/latest", async (req, res) => {
@@ -344,6 +387,22 @@ export default function QuizAttemptRoutes(
     if (!requireCourseAccess(req, res, db, quiz.courseId)) return;
     const latest = dao.findLatestStudentAttempt(quiz._id, user._id);
     res.set("Cache-Control", "no-store").json(latest ? studentResult(latest, quiz) : null);
+  });
+
+  app.get("/api/quizzes/:quizId/attempts", async (req, res) => {
+    const user = student(req, res);
+    if (!user) return;
+    const quiz = await quizzes.findQuiz(req.params.quizId);
+    if (!quiz) {
+      res.status(404).json({ message: "Quiz not found." });
+      return;
+    }
+    if (!requireCourseAccess(req, res, db, quiz.courseId)) return;
+    const attempts = dao.findStudentAttempts(quiz._id, user._id)
+      .filter(terminalAttempt)
+      .sort((left, right) => right.attemptNumber - left.attemptNumber)
+      .map((attempt) => studentResult(attempt, quiz));
+    res.set("Cache-Control", "no-store").json(attempts);
   });
 
   app.post("/api/quizzes/:quizId/preview", async (req, res) => {

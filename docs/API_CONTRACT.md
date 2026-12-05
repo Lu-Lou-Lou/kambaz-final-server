@@ -21,7 +21,10 @@ const api = axios.create({ baseURL: serverUrl + "/api", withCredentials: true })
 const { data: currentUser } = await api.get("/users/profile");
 ```
 
-Application data and sessions reset when the server restarts. Fixture credentials and the session configuration are retained for this phase.
+Sessions and the shared in-memory A/C data reset when the server restarts.
+When `DATABASE_CONNECTION_STRING` is configured, quiz settings and D's attempt
+records persist in MongoDB. Fixture credentials and the session configuration
+are retained for this phase.
 
 ## Courses and enrollment
 
@@ -75,11 +78,13 @@ from student responses. `showCorrectAnswersAt` is an optional date when
 `score`, `possiblePoints`, `submittedAt`, and `attemptNumber` or is
 `null`. Student answers and answer keys are excluded from these endpoints.
 
-Set `DATABASE_CONNECTION_STRING` to store quiz settings in MongoDB.
+Set `DATABASE_CONNECTION_STRING` to store quiz settings and D's quiz attempts in MongoDB.
 Without a connection string the API uses the existing in-memory data for
 development, including the QZ101 fixture. New MongoDB collections start
-with an empty quiz list. C’s questions, D’s attempts, and A’s courses and
-sessions use the shared server’s existing storage.
+with an empty quiz list. Attempt records include the question and answer-key
+snapshot captured when the attempt begins, so in-progress and submitted attempts
+can be restored after a server restart. C’s editable questions and A’s courses
+and sessions continue to use the shared server’s existing storage.
 
 ## Faculty question editing
 
@@ -110,7 +115,9 @@ The take response uses `MULTIPLE_CHOICE`, `TRUE_FALSE`, and `FILL_IN_BLANK`.
 Multiple-choice options are returned as `choices: [{_id, text}]`.
 Attempts use the questions and answer keys present when the attempt began.
 New attempts and faculty preview use the current question set.
-Question edits and attempts reset when the server restarts.
+Question edits still reset when the server restarts because C's question DAO is
+in memory. D's attempts persist when `DATABASE_CONNECTION_STRING` is configured;
+without it, attempts also reset with the process.
 
 | Method and path | Request | Response and access |
 | --- | --- | --- |
@@ -119,6 +126,7 @@ Question edits and attempts reset when the server restarts.
 | `PUT /quiz-attempts/:attemptId/answers` | `{ answers }` | Saves answers while the owned attempt is in progress and within its time limit. |
 | `POST /quiz-attempts/:attemptId/submit` | `{ answers }` | Atomically locks the attempt, grades on the server, and returns per-question and total results. Repeated submission returns 409. |
 | `GET /quizzes/:quizId/attempts/latest` | No body | Latest submitted or expired result for the signed-in student, or `null`. |
+| `GET /quizzes/:quizId/attempts` | No body | Submitted and expired attempts for the signed-in student, newest attempt first. |
 | `POST /quizzes/:quizId/preview` | `{ answers }` | Faculty owner or admin preview result. It is graded but never saved and does not consume a student attempt. |
 
 Answers use exactly one value field based on the question type:
@@ -131,6 +139,7 @@ type AttemptAnswer =
 ```
 
 Attempt states are `IN_PROGRESS`, `SUBMITTED`, and `EXPIRED`. `SUBMITTED` and `EXPIRED` both consume an attempt. A student can only read and mutate their own records. Submitted answers are immutable. Correct answers appear in results only when the quiz enables `showCorrectAnswers`.
+When `lockQuestionsAfterAnswering` is enabled, both answer-save and submission requests must preserve every answer already stored for the attempt.
 
 Fill-in grading trims surrounding whitespace and accepts any configured answer.
 Letter case is ignored when the teacher enables `ignoreCase`. When correct

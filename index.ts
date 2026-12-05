@@ -61,7 +61,8 @@ async function start() {
   const connection = process.env.DATABASE_CONNECTION_STRING;
   if (connection) await mongoose.connect(connection);
   const quizzes = QuizzesDao(db, Boolean(connection));
-  const attempts = QuizAttemptsDao(db);
+  const attempts = QuizAttemptsDao(db, Boolean(connection));
+  await attempts.initialize();
   QuizRoutes(app, db, quizzes, attempts);
   QuizAttemptRoutes(app, db, quizzes, attempts);
   QuestionRoutes(app, db, quizzes);
