@@ -113,7 +113,7 @@ Live edits leave existing attempt snapshots intact. Question edits and attempts 
 | `GET /courses/:courseId/quizzes/:quizId/take` | No body | Student-safe quiz, questions, eligibility, and the signed-in student's active attempt. Requires student enrollment and never exposes the answer key. |
 | `POST /courses/:courseId/quizzes/:quizId/attempts` | `{ accessCode? }` | Starts an attempt or returns the student's existing active attempt. Checks publication, availability, access code, and remaining attempts. |
 | `PUT /quiz-attempts/:attemptId/answers` | `{ answers }` | Saves answers while the owned attempt is in progress and within its time limit. |
-| `POST /quiz-attempts/:attemptId/submit` | `{ answers }` | Atomically locks the attempt, grades on the server, and returns per-question and total results. Repeated submission returns 409. |
+| `POST /quiz-attempts/:attemptId/submit` | `{ answers }` | Atomically locks the attempt, grades on the server, and returns per-question and total results. A submission after the time limit or `availableUntil` is recorded as `EXPIRED`. Repeated submission returns 409. |
 | `GET /quizzes/:quizId/attempts/latest` | No body | Latest submitted or expired result for the signed-in student, or `null`. |
 | `GET /quizzes/:quizId/attempts` | No body | Submitted and expired attempts for the signed-in student, newest attempt first. |
 | `POST /quizzes/:quizId/preview` | `{ answers }` | Faculty owner or admin preview result. It is graded but never saved and does not consume a student attempt. |
@@ -127,7 +127,7 @@ type AttemptAnswer =
   | { questionId: string; textAnswer: string };
 ```
 
-Attempt states are `IN_PROGRESS`, `SUBMITTED`, and `EXPIRED`. `SUBMITTED` and `EXPIRED` both consume an attempt. A student can only read and mutate their own records. Submitted answers are immutable. Correct answers appear in results only when the quiz enables `showCorrectAnswers`.
+Attempt states are `IN_PROGRESS`, `SUBMITTED`, and `EXPIRED`. `SUBMITTED` and `EXPIRED` both consume an attempt. A student can only read and mutate their own records. Submitted and expired answers are immutable. Correct answers appear in results only when the quiz enables `showCorrectAnswers`.
 When `lockQuestionsAfterAnswering` is enabled, both answer-save and submission requests must preserve every answer already stored for the attempt.
 
 Fill-in grading trims surrounding whitespace and accepts any configured answer.
