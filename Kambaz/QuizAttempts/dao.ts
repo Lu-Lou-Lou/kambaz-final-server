@@ -155,6 +155,11 @@ export default function QuizAttemptsDao(db: Database, persistent = false) {
     if (!snapshot) throw new Error("Missing question snapshot for active attempt.");
     return snapshot;
   };
+  const getReviewQuestions = async (attempt: QuizAttempt) => {
+    if (!persistent) return attemptQuestions.get(attempt._id)?.questions ?? [];
+    const record = await model.findById(attempt._id).select("payload").lean();
+    return (record && readStoredAttempt(record.payload)?.questions) || [];
+  };
   const releaseAttemptQuestions = (attempt: QuizAttempt) => {
     attemptQuestions.delete(attempt._id);
   };
@@ -247,13 +252,14 @@ export default function QuizAttemptsDao(db: Database, persistent = false) {
       if (!result.matchedCount) return;
     }
     Object.assign(attempt, changes);
-    releaseAttemptQuestions(attempt);
+    if (persistent) releaseAttemptQuestions(attempt);
     return attempt;
   };
 
   return {
     initialize,
     getAttemptQuestions,
+    getReviewQuestions,
     findAttempt,
     findStudentAttempts,
     findLatestStudentAttempt,

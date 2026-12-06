@@ -1,6 +1,10 @@
 import sanitizeHtml from "sanitize-html";
 import type { QuestionDraft, QuestionOption } from "./types";
 
+export const sanitizeQuestionPrompt = (prompt: string) => sanitizeHtml(prompt, {
+    allowedTags: [...sanitizeHtml.defaults.allowedTags, "img"],
+  }).trim();
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
@@ -34,9 +38,7 @@ export function readQuestion(value: unknown): QuestionDraft | string {
     return "Question points must be a non-negative number.";
   }
 
-  const cleanPrompt = sanitizeHtml(prompt, {
-    allowedTags: [...sanitizeHtml.defaults.allowedTags, "img"],
-  }).trim();
+  const cleanPrompt = sanitizeQuestionPrompt(prompt);
   if (!cleanPrompt) return "Question prompt is required.";
 
   const fields = { title: title.trim(), prompt: cleanPrompt, points };

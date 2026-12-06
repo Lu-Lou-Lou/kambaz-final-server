@@ -25,7 +25,7 @@ import QuizAttemptsDao from "./Kambaz/QuizAttempts/dao";
 const app = express();
 const production = (process.env.SERVER_ENV ?? process.env.NODE_ENV) === "production";
 const clientOrigin = process.env.CLIENT_URL || "http://localhost:3000";
-if (production && (!process.env.SESSION_SECRET || !process.env.CLIENT_URL)) {
+if (production && (!process.env.SESSION_SECRET?.trim() || !process.env.CLIENT_URL?.trim())) {
   throw new Error("Set both SESSION_SECRET and CLIENT_URL for production.");
 }
 if (production) app.set("trust proxy", 1);
@@ -48,6 +48,9 @@ async function start() {
   if (connection && !secret?.trim()) {
     throw new Error("Set a stable SESSION_SECRET when MongoDB is enabled.");
   }
+  if (production && !connection) {
+    throw new Error("Set DATABASE_CONNECTION_STRING for production.");
+  }
   const persistent = Boolean(connection);
   if (connection) {
     try {
@@ -60,7 +63,7 @@ async function start() {
     await initializeQuizFixtures(db);
   }
 
-  const users = UsersDao(db, persistent);
+  const users = UsersDao(db, persistent, production);
   const enrollments = EnrollmentsDao(db, persistent);
   const courses = CoursesDao(db, persistent, enrollments);
   const access = { courses, enrollments };
@@ -82,7 +85,7 @@ async function start() {
     next();
   });
 
-  app.get("/", (_req, res) => res.send("Welcome to WebDev Server!"));
+  app.get("/", (_req, res) => res.send("Kambaz Quizzes API"));
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   UserRoutes(app, users);
   CourseRoutes(app, access);

@@ -2,6 +2,7 @@ import { v4 as uuid } from "uuid";
 import type { Database } from "../http";
 import type { QuizAnswerKey, QuizQuestion } from "../Quizzes/types";
 import type { Question, QuestionDraft } from "./types";
+import { sanitizeQuestionPrompt } from "./validation";
 import model, { type StoredQuestion } from "./model";
 
 function splitQuestion(teacherQuestion: Question): [QuizQuestion, QuizAnswerKey] {
@@ -36,7 +37,7 @@ function splitQuestion(teacherQuestion: Question): [QuizQuestion, QuizAnswerKey]
 
 function toTeacherQuestion(question: QuizQuestion, key: QuizAnswerKey | undefined): Question | undefined {
   const { _id, quizId, title, prompt, points } = question;
-  const fields = { _id, quizId, title, prompt, points };
+  const fields = { _id, quizId, title, prompt: sanitizeQuestionPrompt(prompt), points };
   switch (question.type) {
     case "MULTIPLE_CHOICE":
       if (key && "selectedChoiceId" in key) {
@@ -68,7 +69,7 @@ function toTeacherQuestion(question: QuizQuestion, key: QuizAnswerKey | undefine
 
 export function studentQuestion(question: QuizQuestion | StoredQuestion): QuizQuestion {
   const { _id, quizId, title, prompt, points, type } = question;
-  const fields = { _id, quizId, title, prompt, points };
+  const fields = { _id, quizId, title, prompt: sanitizeQuestionPrompt(prompt), points };
   if (type === "MULTIPLE_CHOICE") {
     return { ...fields, type, choices: (question.choices ?? []).map(({ _id, text }) => ({ _id, text })) };
   }

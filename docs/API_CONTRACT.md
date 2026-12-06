@@ -105,17 +105,16 @@ In-memory mode includes the `QZ101` integration fixture in course `1234`.
 The take response uses `MULTIPLE_CHOICE`, `TRUE_FALSE`, and `FILL_IN_BLANK`.
 Multiple-choice options are returned as `choices: [{_id, text}]`.
 Attempts use the questions and answer keys present when the attempt began.
-New attempts and faculty preview use the current question set.
+New attempts and faculty preview use the current question set. Loading the student take screen or starting another attempt finalizes an outstanding expired attempt from previously saved answers.
 Live edits leave existing attempt snapshots intact. Question edits and attempts survive restarts with MongoDB configured. Both reset in fallback mode.
 
 | Method and path | Request | Response and access |
 | --- | --- | --- |
 | `GET /courses/:courseId/quizzes/:quizId/take` | No body | Student-safe quiz, questions, eligibility, and the signed-in student's active attempt. Requires student enrollment and never exposes the answer key. |
 | `POST /courses/:courseId/quizzes/:quizId/attempts` | `{ accessCode? }` | Starts an attempt or returns the student's existing active attempt. Checks publication, availability, access code, and remaining attempts. |
-| `PUT /quiz-attempts/:attemptId/answers` | `{ answers }` | Saves answers while the owned attempt is in progress and within its time limit. |
-| `POST /quiz-attempts/:attemptId/submit` | `{ answers }` | Atomically locks the attempt, grades on the server, and returns per-question and total results. A submission after the time limit or `availableUntil` is recorded as `EXPIRED`. Repeated submission returns 409. |
-| `GET /quizzes/:quizId/attempts/latest` | No body | Latest submitted or expired result for the signed-in student, or `null`. |
-| `GET /quizzes/:quizId/attempts` | No body | Submitted and expired attempts for the signed-in student, newest attempt first. |
+| `PUT /quiz-attempts/:attemptId/answers` | `{ answers }` | Saves answers while the owned attempt is in progress and before both deadlines. |
+| `POST /quiz-attempts/:attemptId/submit` | `{ answers }` | Atomically locks the attempt, grades on the server, and returns per-question and total results. At or after the time limit or `availableUntil`, the API grades only previously accepted answers and records `EXPIRED`. Repeated submission returns 409. |
+| `GET /quizzes/:quizId/attempts/latest` | No body | Latest submitted or expired result with sanitized snapshot questions for the signed-in student, or `null`. |
 | `POST /quizzes/:quizId/preview` | `{ answers }` | Faculty owner or admin preview result. It is graded but never saved and does not consume a student attempt. |
 
 Answers use exactly one value field based on the question type:

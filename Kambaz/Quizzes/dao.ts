@@ -5,7 +5,7 @@ import { defaultQuizSettings } from "./settings";
 import type { Quiz, QuizSettings } from "./types";
 
 export default function QuizzesDao(db: Database, persistent: boolean) {
-  // Serialize child creation with deletion and concurrent starts on this server.
+  // Serialize attempt changes and child creation with quiz deletion on this server.
   const pendingWrites = new Map<string, Promise<unknown>>();
   async function withQuizWrite<T>(quizId: string, write: () => Promise<T>): Promise<T> {
     const previous = pendingWrites.get(quizId);
