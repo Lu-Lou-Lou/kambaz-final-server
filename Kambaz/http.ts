@@ -1,11 +1,14 @@
 import type { Request, Response } from "express";
+import type { CoursesRepository } from "./Courses/dao";
+import type { EnrollmentsRepository } from "./Enrollments/dao";
 import type db from "./Database";
 
 export type Database = typeof db;
+export type CourseAuthorization = { courses: CoursesRepository; enrollments: EnrollmentsRepository };
 export type Course = Database["courses"][number];
 
 export function requireUser(req: Request, res: Response) {
-  const user = req.session.currentUser;
+  const user = req.currentUser;
   if (!user) res.status(401).json({ message: "Sign in to continue." });
   return user;
 }
@@ -18,35 +21,33 @@ export function requireFaculty(req: Request, res: Response) {
   return false;
 }
 
-export function requireCourseOwner(
-  req: Request, res: Response, db: Database, courseId: string,
-): Course | undefined {
+export async function requireCourseOwner(
+  req: Request, res: Response, access: CourseAuthorization, courseId: string,
+): Promise<Course | undefined> {
   const user = requireUser(req, res);
   if (!user) return;
-  const course = findCourse(db, courseId, res);
+  const course = await findCourse(access, courseId, res);
   if (!course || !requireFaculty(req, res)) return;
   if (user.role === "ADMIN" || course.owner === user._id) return course;
   res.status(403).json({ message: "Course owner access is required." });
 }
 
-export function requireCourseAccess(
-  req: Request, res: Response, db: Database, courseId: string,
-): Course | undefined {
+export async function requireCourseAccess(
+  req: Request, res: Response, access: CourseAuthorization, courseId: string,
+): Promise<Course | undefined> {
   const user = requireUser(req, res);
   if (!user) return;
-  const course = findCourse(db, courseId, res);
+  const course = await findCourse(access, courseId, res);
   if (!course) return;
   if (user.role === "ADMIN" || (user.role === "FACULTY" && course.owner === user._id)) return course;
-  if (user.role === "STUDENT" && db.enrollments.some(
-    (entry) => entry.user === user._id && entry.course === course._id,
-  )) return course;
+  if (user.role === "STUDENT" && await access.enrollments.findEnrollment(user._id, course._id)) return course;
   res.status(403).json({ message: "Course access is required." });
 }
 
-function findCourse(db: Database, courseId: string, res: Response): Course | undefined {
-  const course = db.courses.find((item) => item._id === courseId);
+async function findCourse(access: CourseAuthorization, courseId: string, res: Response): Promise<Course | undefined> {
+  const course = await access.courses.findCourseById(courseId);
   if (!course) res.status(404).json({ message: "Course not found." });
-  return course;
+  return course ?? undefined;
 }
 
 export function readChanges<T extends Record<string, string | number | boolean>>(

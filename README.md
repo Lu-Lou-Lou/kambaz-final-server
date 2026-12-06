@@ -16,7 +16,7 @@ The API listens on port 4000 by default. If your frontend uses a different origi
 
 ## Environment variables
 
-No variables are required for local development with the defaults. In production mode, `CLIENT_URL` and `SESSION_SECRET` are required.
+No variables are required for local development with the defaults. Production requires `CLIENT_URL` and `SESSION_SECRET`. MongoDB mode also requires a stable `SESSION_SECRET` in development.
 
 | Variable | Purpose |
 | --- | --- |
@@ -24,9 +24,18 @@ No variables are required for local development with the defaults. In production
 | `NODE_ENV` | Used to determine server mode when `SERVER_ENV` is unset. |
 | `PORT` | HTTP listening port. Defaults to `4000`. |
 | `CLIENT_URL` | Allowed browser origin for credentialed requests. Defaults to `http://localhost:3000` outside production. |
-| `SESSION_SECRET` | Signs the session cookie. When omitted or blank in development, the server generates one at startup. Set a strong random value in the production environment. |
+| `SESSION_SECRET` | Signs the session cookie. Required for production and MongoDB mode. In fallback development mode, a missing secret is generated at startup. |
+| `DATABASE_CONNECTION_STRING` | Optional MongoDB URI. Enables persistent users, courses, enrollments, sessions, quizzes, questions with their answer keys, and attempts. |
 
-Application data and sessions are currently held in memory and reset on restart.
+Set `DATABASE_CONNECTION_STRING` and a strong, stable `SESSION_SECRET` to persist users, courses, enrollments, sessions, quizzes, questions with their answer keys, and quiz attempts. Sessions use the existing Mongoose connection and a 24-hour idle lifetime on the server. The browser cookie retains its existing session-cookie behavior. Keep the same secret across restarts.
+
+Startup checks the unique username and user/course indexes and inserts missing user, course, and enrollment fixtures by string ID on first initialization. A completion record prevents later restarts from recreating deleted courses or enrollments. If startup reports a conflict, inspect the existing data and indexes before making any manual corrections. The seeded admin username is `kambaz-admin`. Existing records retain their usernames. Fixture passwords are hashed on insert, and a successful sign-in upgrades legacy plaintext passwords in place.
+
+Without a connection string, data and sessions are in memory and reset on restart. Modules and assignments are in memory in both modes. MongoDB startup inserts the `QZ101` demo quiz and its three question/key pairs on first initialization when the fixture IDs are free and the fixture course exists. Existing quiz or question conflicts cause the demo seed to be skipped. A completion record prevents restart from recreating intentionally deleted fixture records.
+
+To verify persistence, point `DATABASE_CONNECTION_STRING` at a dedicated test database, configure a stable secret, and run `npm start`. Sign in, create a course, enroll a student, and keep the session cookie. Restart with the same database and secret. Request `GET /api/users/profile` with the original cookie and verify the course, enrollment, and creator access. Sign out and verify that the old cookie returns 401. Repeat startup to verify that fixture counts and existing edits remain stable. Unenroll from a fixture course and delete a disposable fixture course, then restart again and confirm both changes persist.
+
+For a live quiz persistence check, sign in as the fixture owner for course `1234` and an enrolled student in separate browser sessions. Confirm `QZ101` starts with three questions worth 10 points. Create one question of each type and check the editor and quiz summaries. Start and save a student attempt, edit or delete a live question as faculty, and restart with the same database and secret. Confirm the live edits persisted and the original attempt resumes with its original questions and grading. Confirm take payloads omit answer keys. Delete the quiz, verify its question and attempt records are gone from MongoDB, restart, and confirm the demo quiz stays deleted. Use a disposable test database for this deletion check.
 
 ## npm commands
 

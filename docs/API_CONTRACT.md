@@ -6,7 +6,7 @@ All API paths below are relative to `/api`. Send JSON for requests with a body. 
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `POST /users/signup` | `{ username, password }` | New student profile and session cookie |
+| `POST /users/signup` | `{ username, password, role? }` | New student or faculty profile and session cookie |
 | `POST /users/signin` | `{ username, password }` | Profile and session cookie |
 | `GET /users/profile` | Session cookie | Current profile with `Cache-Control: no-store` |
 | `PUT /users/:userId` | Partial profile fields | Updated profile. The ID must match the session user. |
@@ -21,7 +21,9 @@ const api = axios.create({ baseURL: serverUrl + "/api", withCredentials: true })
 const { data: currentUser } = await api.get("/users/profile");
 ```
 
-Application data and sessions reset when the server restarts. Fixture credentials and the session configuration are retained for this phase.
+Signup defaults to `STUDENT` and also accepts `FACULTY`. Other supplied roles return 400. Profile updates preserve the user ID and role.
+
+With MongoDB configured, users, courses, enrollments, sessions, quiz settings, questions and answer keys, and attempts persist across restarts. Sessions store the user ID. Each authenticated request reloads the profile and role. The original cookie remains usable across server restarts while the session remains valid and the signing secret is unchanged.
 
 ## Courses and enrollment
 
@@ -53,25 +55,105 @@ Seed ownership preserves the existing course IDs and enrollments.
 - `POST /courses/:courseId/modules` and `POST /courses/:courseId/assignments` require a faculty owner or admin.
 - `PUT` and `DELETE` on `/modules/:moduleId` and `/assignments/:assignmentId` check management permission using the stored resource's course. For duplicate assignment IDs, pass `?courseId=…` to select the record. A missing selector for an ambiguous ID returns 409. The selected record's stored course is still checked.
 
+## Quiz management
+
+Read access follows course membership. Students see published quizzes and
+their own latest score. Only the owning faculty member or an admin can create,
+update, or delete quizzes.
+
+| Method and path | Request | Result |
+| --- | --- | --- |
+| `GET /courses/:courseId/quizzes` | No body | `{ canManage, quizzes }` for this course. |
+| `POST /courses/:courseId/quizzes` | Optional settings, or `{}` for a new draft | Created quiz (201). |
+| `GET /courses/:courseId/quizzes/:quizId` | No body | Quiz, settings, question summary, and latest attempt summary. |
+| `PUT /courses/:courseId/quizzes/:quizId` | Quiz settings to change | Updated quiz. Set `published` to change publication. |
+| `DELETE /courses/:courseId/quizzes/:quizId` | No body | Removes the quiz and its related questions and attempts (204). |
+
+The quiz uses D’s `multipleAttempts` and `maxAttempts` fields. The
+server derives `accessCodeRequired` from `accessCode` and omits the code
+from student responses. `showCorrectAnswersAt` is an optional date when
+`showCorrectAnswers` is enabled. The question DAO calculates
+`questionCount` and `totalPoints`. The latest attempt summary contains
+`score`, `possiblePoints`, `submittedAt`, and `attemptNumber` or is
+`null`. Student answers and answer keys are excluded from these endpoints.
+
+MongoDB stores quiz settings, live questions with their answer keys, and attempts. The first initialization can insert the `QZ101` fixture for course `1234` if its quiz and question IDs are available. Existing records retain their contents. The completion marker prevents fixture recreation on restart. Without a connection string the API serves the fixtures from memory.
+
+## Faculty question editing
+
+All question editor routes require the owning faculty member or an admin. The
+server finds the quiz and uses its course ID when checking ownership.
+
+| Method and path | Request | Result |
+| --- | --- | --- |
+| `GET /quizzes/:quizId/questions` | No body | Questions with answer settings for the editor. |
+| `POST /quizzes/:quizId/questions` | Question draft | Created question (201). |
+| `PUT /quizzes/:quizId/questions/:questionId` | Full question draft | Updated question with the same ID. |
+| `DELETE /quizzes/:quizId/questions/:questionId` | No body | No content (204). |
+
+Drafts include `title`, `prompt` (HTML), and `points`. Multiple choice uses
+`type: "multiple-choice"`, `options: [{id, text}]`, and `correctOptionId`.
+True/false uses `type: "true-false"` and a boolean `correctAnswer`. Fill in
+the blank uses `type: "fill-in-the-blank"`, `acceptedAnswers`, and `ignoreCase`.
+The editor returns `_id` and `quizId` along with the draft fields.
+
+MongoDB stores each live question and grading key in one document. Editor reads assemble the existing faculty format. Take responses use an explicit student-safe projection. Quiz summaries compute `questionCount` and `totalPoints` from the live questions.
+
+## Quiz attempts and faculty preview
+
+In-memory mode includes the `QZ101` integration fixture in course `1234`.
+The take response uses `MULTIPLE_CHOICE`, `TRUE_FALSE`, and `FILL_IN_BLANK`.
+Multiple-choice options are returned as `choices: [{_id, text}]`.
+Attempts use the questions and answer keys present when the attempt began.
+New attempts and faculty preview use the current question set.
+Live edits leave existing attempt snapshots intact. Question edits and attempts survive restarts with MongoDB configured. Both reset in fallback mode.
+
+| Method and path | Request | Response and access |
+| --- | --- | --- |
+| `GET /courses/:courseId/quizzes/:quizId/take` | No body | Student-safe quiz, questions, eligibility, and the signed-in student's active attempt. Requires student enrollment and never exposes the answer key. |
+| `POST /courses/:courseId/quizzes/:quizId/attempts` | `{ accessCode? }` | Starts an attempt or returns the student's existing active attempt. Checks publication, availability, access code, and remaining attempts. |
+| `PUT /quiz-attempts/:attemptId/answers` | `{ answers }` | Saves answers while the owned attempt is in progress and within its time limit. |
+| `POST /quiz-attempts/:attemptId/submit` | `{ answers }` | Atomically locks the attempt, grades on the server, and returns per-question and total results. A submission after the time limit or `availableUntil` is recorded as `EXPIRED`. Repeated submission returns 409. |
+| `GET /quizzes/:quizId/attempts/latest` | No body | Latest submitted or expired result for the signed-in student, or `null`. |
+| `GET /quizzes/:quizId/attempts` | No body | Submitted and expired attempts for the signed-in student, newest attempt first. |
+| `POST /quizzes/:quizId/preview` | `{ answers }` | Faculty owner or admin preview result. It is graded but never saved and does not consume a student attempt. |
+
+Answers use exactly one value field based on the question type:
+
+```ts
+type AttemptAnswer =
+  | { questionId: string; selectedChoiceId: string }
+  | { questionId: string; booleanAnswer: boolean }
+  | { questionId: string; textAnswer: string };
+```
+
+Attempt states are `IN_PROGRESS`, `SUBMITTED`, and `EXPIRED`. `SUBMITTED` and `EXPIRED` both consume an attempt. A student can only read and mutate their own records. Submitted and expired answers are immutable. Correct answers appear in results only when the quiz enables `showCorrectAnswers`.
+When `lockQuestionsAfterAnswering` is enabled, both answer-save and submission requests must preserve every answer already stored for the attempt.
+
+Fill-in grading trims surrounding whitespace and accepts any configured answer.
+Letter case is ignored when the teacher enables `ignoreCase`. When correct
+answers are enabled, the fill-in result uses the existing `{ questionId, textAnswer }`
+shape and displays the first configured answer.
+
 ## Shared authorization helpers
 
-Import these functions from `Kambaz/http.ts`. `Database` is the shared database shape and `Course` is its course record type. Stop the handler immediately when a guard fails because it has already sent the error response.
+Import these functions from `Kambaz/http.ts`. `Database` is the shared database shape and `Course` is its course record type. `CourseAuthorization` supplies the course and enrollment DAOs. Stop the handler immediately when a guard fails because it has already sent the error response.
 
 | Signature | Success | Failure |
 | --- | --- | --- |
 | `requireUser(req: Request, res: Response): Omit<User, "password"> \| undefined` | Session user | Sends 401, returns `undefined` |
 | `requireFaculty(req: Request, res: Response): boolean` | `true` for faculty or admin | Sends 401 or 403, returns `false` |
-| `requireCourseOwner(req: Request, res: Response, db: Database, courseId: string): Course \| undefined` | Stored course for its faculty owner or an admin | Sends 401, 403, or 404, returns `undefined` |
-| `requireCourseAccess(req: Request, res: Response, db: Database, courseId: string): Course \| undefined` | Stored course for its faculty owner, an enrolled student, or an admin | Sends 401, 403, or 404, returns `undefined` |
+| `requireCourseOwner(req: Request, res: Response, access: CourseAuthorization, courseId: string): Promise<Course \| undefined>` | Stored course for its faculty owner or an admin | Sends 401, 403, or 404, returns `undefined` |
+| `requireCourseAccess(req: Request, res: Response, access: CourseAuthorization, courseId: string): Promise<Course \| undefined>` | Stored course for its faculty owner, an enrolled student, or an admin | Sends 401, 403, or 404, returns `undefined` |
 
 ```ts
 // Course-scoped read
-const course = requireCourseAccess(req, res, db, req.params.courseId);
+const course = await requireCourseAccess(req, res, access, req.params.courseId);
 if (!course) return;
 // Use course._id to query records for the authorized course.
 
 // Existing resource write after authentication and stored-resource lookup
-const managedCourse = requireCourseOwner(req, res, db, storedResource.course);
+const managedCourse = await requireCourseOwner(req, res, access, storedResource.course);
 if (!managedCourse) return;
 // Apply the validated update to storedResource.
 ```
