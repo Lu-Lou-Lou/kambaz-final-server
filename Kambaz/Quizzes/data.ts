@@ -7,7 +7,7 @@ export const quizzes: Quiz[] = [
     _id: "QZ101",
     courseId: "1234",
     title: "Quiz 1: Web Development Foundations",
-    description: "D-owned integration quiz for the first complete attempt flow.",
+    description: "A short sample quiz with three question types.",
     published: true,
     multipleAttempts: true,
     maxAttempts: 2,

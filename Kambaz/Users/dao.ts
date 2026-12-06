@@ -14,11 +14,14 @@ export function publicUser(user: User | PublicUser): PublicUser {
   return profile;
 }
 
-export default function UsersDao(db: Database, persistent: boolean) {
+export default function UsersDao(db: Database, persistent: boolean, production = false) {
+  // Reject the fixture administrator by ID even if the account was renamed.
+  const disabled = (user: PublicUser) => production && user._id === "999";
+  const fixturePasswords = new Map(db.users.map((user) => [user._id, user.password]));
   const users: User[] = persistent ? [] : userFixtures(db);
   const findUserById = async (id: string) => {
     const user = persistent ? await model.findById(id).lean() : users.find((item) => item._id === id);
-    return user ? publicUser(user) : undefined;
+    return user && !disabled(user) ? publicUser(user) : undefined;
   };
   const findUserByUsername = async (username: string) =>
     persistent ? model.findOne({ username }).lean() : users.find((user) => user.username === username);
@@ -27,7 +30,8 @@ export default function UsersDao(db: Database, persistent: boolean) {
     const user = persistent
       ? await model.findOne({ username }).select("+password").lean()
       : users.find((item) => item.username === username);
-    if (!user || typeof user.password !== "string") return;
+    if (!user || disabled(user) || typeof user.password !== "string") return;
+    if (production && fixturePasswords.get(user._id) === password) return;
     const { valid, legacy } = await verifyPassword(password, user.password);
     if (!valid) return;
     if (legacy) {
